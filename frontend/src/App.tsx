@@ -25,6 +25,7 @@ import {
   LanguageMode,
   ProcessingJob,
   ToastNotification,
+  UsageInfo,
   VideoProject,
 } from './types/project';
 import {
@@ -33,10 +34,12 @@ import {
   fetchJobStatus,
   fetchProjectById,
   fetchProjects,
+  fetchUsage,
   startFileUploadProcessing,
   startYoutubeProcessing,
 } from './services/api';
 import { SimpleSidebar } from './components/SimpleSidebar';
+import { UsageDashboard } from './components/UsageDashboard';
 import { HomeStudioPage } from './pages/HomeStudioPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 
@@ -64,8 +67,10 @@ export const App: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
 
   const [backendConnected, setBackendConnected] = useState(false);
+  const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [projects, setProjects] = useState<VideoProject[]>([]);
   const [activeProject, setActiveProject] = useState<VideoProject | null>(null);
 
@@ -102,18 +107,29 @@ export const App: React.FC = () => {
     });
   };
 
+  const refreshUsage = useCallback(async () => {
+    try {
+      const info = await fetchUsage();
+      setUsage(info);
+    } catch {
+      // ignore if backend offline
+    }
+  }, []);
+
   const syncWithBackend = useCallback(async () => {
     const health = await checkBackendHealth();
     setBackendConnected(health.connected);
     if (health.connected) {
       try {
-        const remote = await fetchProjects();
+        const [remote, usageInfo] = await Promise.all([fetchProjects(), fetchUsage()]);
         setProjects(remote);
+        setUsage(usageInfo);
       } catch {
         // ignore
       }
     } else {
       setProjects([]);
+      setUsage(null);
     }
   }, []);
 
@@ -121,9 +137,14 @@ export const App: React.FC = () => {
     syncWithBackend();
     return () => {
       if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+    };
+  }, [syncWithBackend]);
+
+  useEffect(() => {
+    return () => {
       if (localObjectUrl) URL.revokeObjectURL(localObjectUrl);
     };
-  }, [syncWithBackend, localObjectUrl]);
+  }, [localObjectUrl]);
 
   const pollJob = (jobId: string, projectId: string) => {
     if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
@@ -137,9 +158,11 @@ export const App: React.FC = () => {
           const completed = await fetchProjectById(projectId);
           setProjects((prev) => [completed, ...prev.filter((p) => p.id !== completed.id)]);
           setActiveProject(completed);
+          await refreshUsage();
           notify('Video summarized and ready for Q&A!', 'success');
         } else if (status.status === 'failed') {
           if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+          await refreshUsage();
           notify(status.error || 'Processing failed', 'error');
         }
       } catch (err) {
@@ -247,6 +270,7 @@ export const App: React.FC = () => {
           projects={projects}
           activeProjectId={activeProject?.id}
           backendConnected={backendConnected}
+          usage={usage}
           themeMode={settings.themeMode}
           onToggleTheme={() =>
             updateSettings({ themeMode: settings.themeMode === 'light' ? 'dark' : 'light' })
@@ -259,6 +283,7 @@ export const App: React.FC = () => {
           onOpenProject={handleOpenProject}
           onDeleteProject={handleDeleteProject}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenUsage={() => setUsageOpen(true)}
         />
 
         <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -295,6 +320,8 @@ export const App: React.FC = () => {
               <HomeStudioPage
                 defaultLanguage={settings.defaultLanguage}
                 backendConnected={backendConnected}
+                usage={usage}
+                onOpenUsage={() => setUsageOpen(true)}
                 onProcessYoutube={handleProcessYoutube}
                 onProcessFile={handleProcessFile}
               />
@@ -306,12 +333,29 @@ export const App: React.FC = () => {
                 localObjectUrl={localObjectUrl}
                 activeJob={activeJob}
                 backendConnected={backendConnected}
+                usage={usage}
+                onUsageRefresh={refreshUsage}
                 onNotify={notify}
               />
             )}
           </Box>
         </Box>
       </Box>
+
+      {/* Usage & Admin Access Dialog */}
+      <Dialog open={usageOpen} onClose={() => setUsageOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Usage &amp; Limits</DialogTitle>
+        <DialogContent sx={{ pt: '8px !important' }}>
+          <UsageDashboard
+            usage={usage}
+            onRefreshUsage={refreshUsage}
+            onNotify={notify}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUsageOpen(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Lightweight Settings Modal */}
       <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} maxWidth="xs" fullWidth>

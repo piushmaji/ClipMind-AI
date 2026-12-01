@@ -13,12 +13,14 @@ import {
   Send,
   User,
 } from 'lucide-react';
-import { ChatMessage, VideoProject } from '../types/project';
+import { ChatMessage, UsageInfo, VideoProject } from '../types/project';
 import { askProjectQuestion } from '../services/api';
 
 interface VideoChatbotProps {
   project: VideoProject | null;
   isProcessing: boolean;
+  usage: UsageInfo | null;
+  onUsageRefresh: () => Promise<void>;
   onNotify: (msg: string, severity?: 'success' | 'info' | 'warning' | 'error') => void;
 }
 
@@ -32,6 +34,8 @@ const SUGGESTED_PROMPTS = [
 export const VideoChatbot: React.FC<VideoChatbotProps> = ({
   project,
   isProcessing,
+  usage,
+  onUsageRefresh,
   onNotify,
 }) => {
   const theme = useTheme();
@@ -76,6 +80,7 @@ export const VideoChatbot: React.FC<VideoChatbotProps> = ({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, aiMsg]);
+      await onUsageRefresh();
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Failed to get answer from RAG chatbot',
@@ -126,9 +131,18 @@ export const VideoChatbot: React.FC<VideoChatbotProps> = ({
         >
           <MessageSquare size={15} />
         </Box>
-        <Typography variant="subtitle1" fontWeight={700} sx={{ fontSize: '0.95rem' }}>
-          Video AI Assistant
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+          <Typography variant="subtitle1" fontWeight={700} sx={{ fontSize: '0.95rem' }}>
+            Video AI Assistant
+          </Typography>
+          {usage && (
+            <Typography variant="caption" color={usage.is_admin ? 'success.main' : 'text.secondary'} fontWeight={600}>
+              {usage.is_admin
+                ? 'Unlimited'
+                : `${usage.remaining.chat_questions}/${usage.limits.chat_per_day} left`}
+            </Typography>
+          )}
+        </Box>
       </Box>
 
       {/* Chat Area */}

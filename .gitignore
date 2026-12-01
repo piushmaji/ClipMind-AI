@@ -33,8 +33,9 @@ projects_store.json
 frontend/node_modules/
 frontend/dist/
 
-# Vector database (ChromaDB persistence)
+# Vector database & usage tracking
 vector_db/
+usage_limits.db*
 
 # OS & Editor files
 .DS_Store

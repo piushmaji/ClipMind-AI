@@ -25,10 +25,10 @@ import {
   Share2,
   Sparkles,
 } from 'lucide-react';
-import { ProcessingJob, ProcessingStage, VideoProject } from '../types/project';
+import { ProcessingJob, ProcessingStage, UsageInfo, VideoProject } from '../types/project';
 import { VideoPlayer } from '../components/VideoPlayer';
 import { VideoChatbot } from '../components/VideoChatbot';
-import { getExportDownloadUrl } from '../services/api';
+import { downloadProjectExport } from '../services/api';
 import { buildSummaryText, downloadSummaryPdf, downloadTextFile } from '../utils/exportUtils';
 
 interface WorkspacePageProps {
@@ -38,6 +38,8 @@ interface WorkspacePageProps {
   localObjectUrl: string | null;
   activeJob: ProcessingJob | null;
   backendConnected: boolean;
+  usage: UsageInfo | null;
+  onUsageRefresh: () => Promise<void>;
   onNotify: (msg: string, severity?: 'success' | 'info' | 'warning' | 'error') => void;
 }
 
@@ -134,6 +136,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   localObjectUrl,
   activeJob,
   backendConnected,
+  usage,
+  onUsageRefresh,
   onNotify,
 }) => {
   const theme = useTheme();
@@ -171,11 +175,16 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     setShareAnchor(null);
   };
 
-  const handleExport = (format: 'txt' | 'pdf', include: 'summary' | 'transcript') => {
+  const handleExport = async (format: 'txt' | 'pdf', include: 'summary' | 'transcript') => {
     if (!project) return;
     setShareAnchor(null);
     if (backendConnected && !project.isDemo) {
-      window.open(getExportDownloadUrl(project.id, format, include), '_blank');
+      try {
+        await downloadProjectExport(project.id, format, include);
+        onNotify(`Downloaded ${include}.${format}`, 'success');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Export failed', 'error');
+      }
       return;
     }
     if (format === 'pdf') {
@@ -482,6 +491,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         <VideoChatbot
           project={project}
           isProcessing={isProcessing}
+          usage={usage}
+          onUsageRefresh={onUsageRefresh}
           onNotify={onNotify}
         />
       </Box>

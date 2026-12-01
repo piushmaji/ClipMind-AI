@@ -83,3 +83,31 @@ export interface ToastNotification {
   message: string;
   severity: 'success' | 'info' | 'warning' | 'error';
 }
+
+export interface UsageInfo {
+  device_id: string;
+  is_admin: boolean;
+  timezone: string;
+  usage_date: string;
+  reset_at_ist: string;
+  reset_display: string;
+  seconds_until_reset: number;
+  limits: {
+    videos_per_day: number | null;
+    chat_per_day: number | null;
+    gemini_rpm: number | null;
+    max_video_minutes: number | null;
+    max_upload_mb: number;
+  };
+  used: {
+    videos: number;
+    active_video_jobs: number;
+    chat_questions: number;
+    gemini_requests_last_minute: number;
+  };
+  remaining: {
+    videos: number | null;
+    chat_questions: number | null;
+    gemini_rpm: number | null;
+  };
+}

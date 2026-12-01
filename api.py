@@ -2,6 +2,7 @@ import os
 import json
 import uuid
 import shutil
+import subprocess
 import threading
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
@@ -10,10 +11,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Query
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel
+
+import yt_dlp
 
 from utils.audio_processor import download_youtube_audio, convert_to_wav, chunk_audio
 from core.transcriber import transcribe_all, WHISPER_MODEL
@@ -25,10 +28,23 @@ from core.extractor import (
 )
 from core.vector_store import build_vector_store, load_vector_store, get_retriever, EMBEDDING_MODEL
 from core.rag_engine import build_rag_chain, ask_question
+from core.usage_limiter import (
+    init_usage_db,
+    is_valid_admin_token,
+    get_usage_summary,
+    check_and_record_gemini_rpm,
+    reserve_video_slot,
+    finalize_video_slot,
+    check_chat_limit,
+    increment_chat_usage,
+    MAX_VIDEO_DURATION_MINUTES,
+    MAX_UPLOAD_FILE_MB,
+)
 
 UPLOAD_DIR = "uploads"
 PROJECTS_FILE = "projects_store.json"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+init_usage_db()
 
 app = FastAPI(title="ClipMind AI API", version="1.0.0")
 
@@ -53,6 +69,59 @@ class YouTubeRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str
+
+
+class AdminVerifyRequest(BaseModel):
+    token: Optional[str] = None
+
+
+def _extract_device_and_admin(request: Request) -> tuple[str, bool]:
+    device_id = (request.headers.get("X-Device-Id") or "").strip()
+    if not device_id or len(device_id) < 6 or len(device_id) > 128:
+        raise HTTPException(
+            status_code=400,
+            detail="Missing or invalid X-Device-Id header.",
+        )
+    admin_token = request.headers.get("X-Admin-Token")
+    is_admin = is_valid_admin_token(admin_token)
+    return device_id, is_admin
+
+
+def _probe_media_duration_seconds(file_path: str) -> Optional[float]:
+    """Fast duration probe via ffprobe without loading the whole media file into RAM."""
+    try:
+        res = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                file_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return float(res.stdout.strip())
+    except Exception:
+        pass
+    return None
+
+
+def _check_youtube_duration(url: str) -> None:
+    ydl_opts = {"quiet": True, "noplaylist": True, "skip_download": True}
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        duration_sec = info.get("duration") if isinstance(info, dict) else None
+        if duration_sec and duration_sec > MAX_VIDEO_DURATION_MINUTES * 60:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Video duration ({round(duration_sec / 60, 1)} min) exceeds the {MAX_VIDEO_DURATION_MINUTES}-minute limit.",
+            )
 
 
 def _load_projects() -> List[Dict[str, Any]]:
@@ -95,6 +164,7 @@ def _run_processing_job(
     source: str,
     source_type: str,
     language: str,
+    device_id: str,
     original_filename: Optional[str] = None,
 ):
     try:
@@ -133,6 +203,7 @@ def _run_processing_job(
 
         project_record = {
             "id": project_id,
+            "device_id": device_id,
             "title": title.strip(),
             "source": original_filename or source,
             "sourceType": source_type,
@@ -159,8 +230,10 @@ def _run_processing_job(
         projects.insert(0, project_record)
         _save_projects(projects)
 
+        finalize_video_slot(device_id, job_id, succeeded=True)
         _update_job(job_id, "completed", 100, status="completed")
     except Exception as exc:
+        finalize_video_slot(device_id, job_id, succeeded=False)
         _update_job(job_id, "failed", 100, status="failed", error=str(exc))
 
 
@@ -177,13 +250,48 @@ def health_check():
     }
 
 
+@app.get("/api/usage")
+def get_usage(request: Request):
+    device_id, is_admin = _extract_device_and_admin(request)
+    return get_usage_summary(device_id, is_admin=is_admin)
+
+
+@app.post("/api/admin/verify")
+def verify_admin(request: Request, payload: Optional[AdminVerifyRequest] = None):
+    token = (payload.token if payload and payload.token else None) or request.headers.get("X-Admin-Token")
+    valid = is_valid_admin_token(token)
+    if not valid:
+        raise HTTPException(status_code=403, detail="Invalid admin access token.")
+    return {"valid": True}
+
+
 @app.post("/api/projects/youtube")
-def process_youtube(payload: YouTubeRequest):
-    if not payload.url.strip():
+def process_youtube(request: Request, payload: YouTubeRequest):
+    device_id, is_admin = _extract_device_and_admin(request)
+    url = payload.url.strip()
+    if not url:
         raise HTTPException(status_code=400, detail="YouTube URL is required")
+
+    if not is_admin:
+        try:
+            _check_youtube_duration(url)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not inspect YouTube video: {exc}")
 
     job_id = str(uuid.uuid4())
     project_id = str(uuid.uuid4())
+
+    allowed, err_msg = reserve_video_slot(device_id, job_id, is_admin=is_admin)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=err_msg)
+
+    rpm_ok, rpm_err = check_and_record_gemini_rpm(device_id, is_admin=is_admin)
+    if not rpm_ok:
+        finalize_video_slot(device_id, job_id, succeeded=False)
+        raise HTTPException(status_code=429, detail=rpm_err)
+
     jobs[job_id] = {
         "job_id": job_id,
         "project_id": project_id,
@@ -195,7 +303,7 @@ def process_youtube(payload: YouTubeRequest):
 
     thread = threading.Thread(
         target=_run_processing_job,
-        args=(job_id, project_id, payload.url.strip(), "youtube", payload.language),
+        args=(job_id, project_id, url, "youtube", payload.language, device_id),
         daemon=True,
     )
     thread.start()
@@ -204,9 +312,11 @@ def process_youtube(payload: YouTubeRequest):
 
 @app.post("/api/projects/upload")
 async def process_upload(
+    request: Request,
     file: UploadFile = File(...),
     language: str = Form("english"),
 ):
+    device_id, is_admin = _extract_device_and_admin(request)
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file uploaded")
 
@@ -215,8 +325,48 @@ async def process_upload(
     safe_name = f"{project_id}_{os.path.basename(file.filename)}"
     saved_path = os.path.join(UPLOAD_DIR, safe_name)
 
-    with open(saved_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    max_bytes = MAX_UPLOAD_FILE_MB * 1024 * 1024
+    written_bytes = 0
+    try:
+        with open(saved_path, "wb") as buffer:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written_bytes += len(chunk)
+                if written_bytes > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Uploaded file exceeds the {MAX_UPLOAD_FILE_MB} MB limit.",
+                    )
+                buffer.write(chunk)
+    except HTTPException:
+        if os.path.exists(saved_path):
+            os.remove(saved_path)
+        raise
+
+    if not is_admin:
+        duration_sec = _probe_media_duration_seconds(saved_path)
+        if duration_sec is not None and duration_sec > MAX_VIDEO_DURATION_MINUTES * 60:
+            if os.path.exists(saved_path):
+                os.remove(saved_path)
+            raise HTTPException(
+                status_code=400,
+                detail=f"Media duration ({round(duration_sec / 60, 1)} min) exceeds the {MAX_VIDEO_DURATION_MINUTES}-minute limit.",
+            )
+
+    allowed, err_msg = reserve_video_slot(device_id, job_id, is_admin=is_admin)
+    if not allowed:
+        if os.path.exists(saved_path):
+            os.remove(saved_path)
+        raise HTTPException(status_code=429, detail=err_msg)
+
+    rpm_ok, rpm_err = check_and_record_gemini_rpm(device_id, is_admin=is_admin)
+    if not rpm_ok:
+        finalize_video_slot(device_id, job_id, succeeded=False)
+        if os.path.exists(saved_path):
+            os.remove(saved_path)
+        raise HTTPException(status_code=429, detail=rpm_err)
 
     jobs[job_id] = {
         "job_id": job_id,
@@ -229,7 +379,7 @@ async def process_upload(
 
     thread = threading.Thread(
         target=_run_processing_job,
-        args=(job_id, project_id, saved_path, "upload", language, file.filename),
+        args=(job_id, project_id, saved_path, "upload", language, device_id, file.filename),
         daemon=True,
     )
     thread.start()
@@ -243,36 +393,63 @@ def get_job_status(job_id: str):
     return jobs[job_id]
 
 
+def _can_access_project(project: Dict[str, Any], device_id: str, is_admin: bool) -> bool:
+    if is_admin:
+        return True
+    return project.get("device_id") == device_id
+
+
 @app.get("/api/projects")
-def list_projects():
-    return _load_projects()
+def list_projects(request: Request):
+    device_id, is_admin = _extract_device_and_admin(request)
+    projects = _load_projects()
+    if is_admin:
+        return projects
+    return [p for p in projects if p.get("device_id") == device_id]
 
 
 @app.get("/api/projects/{project_id}")
-def get_project(project_id: str):
+def get_project(request: Request, project_id: str):
+    device_id, is_admin = _extract_device_and_admin(request)
     projects = _load_projects()
     for proj in projects:
         if proj["id"] == project_id:
+            if not _can_access_project(proj, device_id, is_admin):
+                raise HTTPException(status_code=403, detail="Access denied for this device.")
             return proj
     raise HTTPException(status_code=404, detail="Project not found")
 
 
 @app.delete("/api/projects/{project_id}")
-def delete_project(project_id: str):
+def delete_project(request: Request, project_id: str):
+    device_id, is_admin = _extract_device_and_admin(request)
     projects = _load_projects()
-    filtered = [p for p in projects if p["id"] != project_id]
-    if len(filtered) == len(projects):
+    target = next((p for p in projects if p["id"] == project_id), None)
+    if not target:
         raise HTTPException(status_code=404, detail="Project not found")
+    if not _can_access_project(target, device_id, is_admin):
+        raise HTTPException(status_code=403, detail="Access denied for this device.")
+
+    filtered = [p for p in projects if p["id"] != project_id]
     _save_projects(filtered)
     rag_chains.pop(project_id, None)
     return {"deleted": True, "id": project_id}
 
 
 @app.post("/api/projects/{project_id}/chat")
-def chat_with_project(project_id: str, payload: ChatRequest):
+def chat_with_project(request: Request, project_id: str, payload: ChatRequest):
+    device_id, is_admin = _extract_device_and_admin(request)
     question = payload.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty")
+
+    chat_ok, chat_err = check_chat_limit(device_id, is_admin=is_admin)
+    if not chat_ok:
+        raise HTTPException(status_code=429, detail=chat_err)
+
+    rpm_ok, rpm_err = check_and_record_gemini_rpm(device_id, is_admin=is_admin)
+    if not rpm_ok:
+        raise HTTPException(status_code=429, detail=rpm_err)
 
     project = None
     for p in _load_projects():
@@ -283,11 +460,17 @@ def chat_with_project(project_id: str, payload: ChatRequest):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    if not _can_access_project(project, device_id, is_admin):
+        raise HTTPException(status_code=403, detail="Access denied for this device.")
+
     if project_id not in rag_chains:
         rag_chains[project_id] = build_rag_chain(project["transcript"])
 
     chain = rag_chains[project_id]
     answer = ask_question(chain, question)
+
+    # Increment daily chat count only after a successful RAG response
+    increment_chat_usage(device_id)
 
     # Retrieve top matching chunks as references
     references: List[str] = []
@@ -304,10 +487,12 @@ def chat_with_project(project_id: str, payload: ChatRequest):
 
 @app.get("/api/projects/{project_id}/export")
 def export_project(
+    request: Request,
     project_id: str,
     format: str = Query("txt", pattern="^(txt|pdf)$"),
     include: str = Query("summary", pattern="^(summary|transcript)$"),
 ):
+    device_id, is_admin = _extract_device_and_admin(request)
     project = None
     for p in _load_projects():
         if p["id"] == project_id:
@@ -316,6 +501,12 @@ def export_project(
 
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+
+    if not _can_access_project(project, device_id, is_admin):
+        raise HTTPException(status_code=403, detail="Access denied for this device.")
+
+    if not _can_access_project(project, device_id, is_admin):
+        raise HTTPException(status_code=403, detail="Access denied for this device.")
 
     if include == "transcript":
         content = f"{project['title']}\n\nTRANSCRIPT\n{'=' * 40}\n\n{project['transcript']}"

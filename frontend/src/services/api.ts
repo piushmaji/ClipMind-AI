@@ -1,4 +1,5 @@
-import { LanguageMode, ProcessingJob, VideoProject } from '../types/project';
+import { LanguageMode, ProcessingJob, UsageInfo, VideoProject } from '../types/project';
+import { getAdminToken, getOrCreateDeviceId } from '../utils/deviceId';
 
 const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
@@ -15,11 +16,39 @@ export function getApiBaseUrl(): string {
   return DEFAULT_API_BASE.replace(/\/+$/, '');
 }
 
+function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Device-Id': getOrCreateDeviceId(),
+    ...extra,
+  };
+  const adminToken = getAdminToken();
+  if (adminToken) {
+    headers['X-Admin-Token'] = adminToken;
+  }
+  return headers;
+}
+
+async function parseErrorMessage(res: Response): Promise<string> {
+  const text = await res.text();
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed?.detail) return String(parsed.detail);
+  } catch {
+    // fallback to raw text
+  }
+  return text || `Request failed with status ${res.status}`;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBaseUrl()}${path}`, init);
+  const mergedHeaders = buildAuthHeaders(
+    (init?.headers as Record<string, string>) || undefined
+  );
+  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    ...init,
+    headers: mergedHeaders,
+  });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || `Request failed with status ${res.status}`);
+    throw new Error(await parseErrorMessage(res));
   }
   return res.json() as Promise<T>;
 }
@@ -28,7 +57,10 @@ export async function checkBackendHealth(): Promise<{ connected: boolean; models
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2200);
-    const res = await fetch(`${getApiBaseUrl()}/api/health`, { signal: controller.signal });
+    const res = await fetch(`${getApiBaseUrl()}/api/health`, {
+      signal: controller.signal,
+      headers: buildAuthHeaders(),
+    });
     clearTimeout(timeout);
     if (!res.ok) return { connected: false };
     const data = await res.json();
@@ -36,6 +68,26 @@ export async function checkBackendHealth(): Promise<{ connected: boolean; models
   } catch {
     return { connected: false };
   }
+}
+
+export async function fetchUsage(): Promise<UsageInfo> {
+  return requestJson('/api/usage');
+}
+
+export async function verifyAdminToken(token: string): Promise<boolean> {
+  const res = await fetch(`${getApiBaseUrl()}/api/admin/verify`, {
+    method: 'POST',
+    headers: buildAuthHeaders({
+      'Content-Type': 'application/json',
+      'X-Admin-Token': token.trim(),
+    }),
+    body: JSON.stringify({ token: token.trim() }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
+  }
+  const data = await res.json();
+  return Boolean(data?.valid);
 }
 
 export async function startYoutubeProcessing(
@@ -90,62 +142,23 @@ export async function askProjectQuestion(
   });
 }
 
-export function getExportDownloadUrl(
+export async function downloadProjectExport(
   projectId: string,
   format: 'txt' | 'pdf',
   include: 'summary' | 'transcript'
-): string {
-  return `${getApiBaseUrl()}/api/projects/${projectId}/export?format=${format}&include=${include}`;
-}
-
-/**
- * Generates a grounded demo RAG response when running in Demo Mode
- * (only used when the FastAPI backend is unavailable).
- */
-export function generateDemoRagAnswer(
-  project: VideoProject,
-  question: string
-): { answer: string; references: string[] } {
-  const q = question.toLowerCase();
-  const segments = project.segments || [];
-
-  const matchedSegments = segments.filter((seg) => {
-    const words = q.split(/\s+/).filter((w) => w.length > 3);
-    return words.some((w) => seg.text.toLowerCase().includes(w));
-  });
-
-  if (q.includes('about') || q.includes('overview')) {
-    return {
-      answer: `Based on "${project.title}", here is an overview:\n\n${project.summary}`,
-      references: segments.slice(0, 2).map((s) => `[${s.timestamp}] ${s.text}`),
-    };
+): Promise<void> {
+  const url = `${getApiBaseUrl()}/api/projects/${projectId}/export?format=${format}&include=${include}`;
+  const res = await fetch(url, { headers: buildAuthHeaders() });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res));
   }
-
-  if (q.includes('summarize') || q.includes('main point') || q.includes('takeaway')) {
-    return {
-      answer: `Key takeaways from this recording:\n\n${project.keyPoints.map((p, i) => `${i + 1}. ${p}`).join('\n')}`,
-      references: segments.slice(0, 3).map((s) => `[${s.timestamp}] ${s.text}`),
-    };
-  }
-
-  if (q.includes('action') || q.includes('decision')) {
-    return {
-      answer: `Action Items:\n${project.actionItems}\n\nKey Decisions:\n${project.keyDecisions}`,
-      references: segments.slice(-2).map((s) => `[${s.timestamp}] ${s.text}`),
-    };
-  }
-
-  if (matchedSegments.length > 0) {
-    return {
-      answer: `From the transcript, ${matchedSegments[0].text}${
-        matchedSegments[1] ? ` Additionally, ${matchedSegments[1].text}` : ''
-      }`,
-      references: matchedSegments.slice(0, 2).map((s) => `[${s.timestamp}] ${s.text}`),
-    };
-  }
-
-  return {
-    answer: `In "${project.title}", the discussion covers ${project.topics.join(', ')}. ${project.keyPoints[0] || ''}`,
-    references: segments.slice(0, 2).map((s) => `[${s.timestamp}] ${s.text}`),
-  };
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objUrl;
+  a.download = `${projectId}_${include}.${format}`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(objUrl);
 }

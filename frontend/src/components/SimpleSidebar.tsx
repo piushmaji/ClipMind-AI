@@ -17,18 +17,20 @@ import {
 import {
   AudioLines,
   Clapperboard,
+  Gauge,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Settings,
+  ShieldCheck,
   Sun,
   Trash2,
   Video,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { VideoProject } from '../types/project';
+import { UsageInfo, VideoProject } from '../types/project';
 
 interface SimpleSidebarProps {
   collapsed: boolean;
@@ -38,12 +40,14 @@ interface SimpleSidebarProps {
   projects: VideoProject[];
   activeProjectId?: string | null;
   backendConnected: boolean;
+  usage: UsageInfo | null;
   themeMode: 'light' | 'dark';
   onToggleTheme: () => void;
   onNewVideo: () => void;
   onOpenProject: (project: VideoProject) => void;
   onDeleteProject: (id: string) => void;
   onOpenSettings: () => void;
+  onOpenUsage: () => void;
 }
 
 export const SIDEBAR_WIDTH = 264;
@@ -57,12 +61,14 @@ export const SimpleSidebar: React.FC<SimpleSidebarProps> = ({
   projects,
   activeProjectId,
   backendConnected,
+  usage,
   themeMode,
   onToggleTheme,
   onNewVideo,
   onOpenProject,
   onDeleteProject,
   onOpenSettings,
+  onOpenUsage,
 }) => {
   const theme = useTheme();
   const isLight = theme.palette.mode === 'light';
@@ -252,6 +258,89 @@ export const SimpleSidebar: React.FC<SimpleSidebarProps> = ({
         </Box>
       ) : (
         <Box sx={{ flex: 1 }} />
+      )}
+
+      {/* Usage & Admin Pill */}
+      {usage && (
+        <Box sx={{ mb: 1.25 }}>
+          {effectiveCollapsed ? (
+            <Tooltip
+              title={
+                usage.is_admin
+                  ? 'Admin Mode – Unlimited'
+                  : `Videos: ${usage.used.videos}/${usage.limits.videos_per_day} • Chat: ${usage.used.chat_questions}/${usage.limits.chat_per_day}`
+              }
+              placement="right"
+            >
+              <IconButton
+                size="small"
+                onClick={onOpenUsage}
+                sx={{
+                  width: 40,
+                  height: 40,
+                  mx: 'auto',
+                  display: 'flex',
+                  bgcolor: usage.is_admin
+                    ? isLight
+                      ? '#ecfdf5'
+                      : 'rgba(16,185,129,0.16)'
+                    : isLight
+                    ? '#f1f5f9'
+                    : 'rgba(255,255,255,0.06)',
+                  color: usage.is_admin ? '#059669' : 'text.primary',
+                }}
+              >
+                {usage.is_admin ? <ShieldCheck size={17} /> : <Gauge size={17} />}
+              </IconButton>
+            </Tooltip>
+          ) : (
+            <Box
+              onClick={onOpenUsage}
+              sx={{
+                p: 1.25,
+                borderRadius: '12px',
+                cursor: 'pointer',
+                bgcolor: usage.is_admin
+                  ? isLight
+                    ? '#ecfdf5'
+                    : 'rgba(16,185,129,0.14)'
+                  : isLight
+                  ? '#f8fafc'
+                  : 'rgba(255,255,255,0.05)',
+                border: `1px solid ${
+                  usage.is_admin
+                    ? 'rgba(16,185,129,0.3)'
+                    : isLight
+                    ? '#e2e8f0'
+                    : '#2a2f3a'
+                }`,
+                transition: 'border-color 0.15s ease',
+                '&:hover': { borderColor: theme.palette.primary.main },
+              }}
+            >
+              {usage.is_admin ? (
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                  <ShieldCheck size={15} color="#059669" />
+                  <Typography variant="caption" fontWeight={700} color="#059669">
+                    Admin Mode – Unlimited
+                  </Typography>
+                </Box>
+              ) : (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.35 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Typography variant="caption" fontWeight={700}>
+                      Daily Usage
+                    </Typography>
+                    <Gauge size={13} color={theme.palette.text.secondary} />
+                  </Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Videos: {usage.used.videos}/{usage.limits.videos_per_day} • Chat: {usage.used.chat_questions}/{usage.limits.chat_per_day}
+                  </Typography>
+                </Box>
+              )}
+            </Box>
+          )}
+        </Box>
       )}
 
       {/* Bottom Controls */}
