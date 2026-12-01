@@ -100,8 +100,19 @@ def get_ist_date_and_reset() -> Tuple[str, str, int]:
     return usage_date, next_midnight.isoformat(), seconds_until_reset
 
 
+def _get_configured_admin_token() -> str:
+    raw = os.getenv("ADMIN_ACCESS_TOKEN", "").strip()
+    if len(raw) >= 2 and ((raw[0] == '"' and raw[-1] == '"') or (raw[0] == "'" and raw[-1] == "'")):
+        raw = raw[1:-1].strip()
+    return raw
+
+
+def is_admin_configured() -> bool:
+    return bool(_get_configured_admin_token())
+
+
 def is_valid_admin_token(provided_token: Optional[str]) -> bool:
-    configured = os.getenv("ADMIN_ACCESS_TOKEN", "").strip()
+    configured = _get_configured_admin_token()
     if not configured or not provided_token:
         return False
     return hmac.compare_digest(provided_token.strip(), configured)

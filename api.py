@@ -30,6 +30,7 @@ from core.vector_store import build_vector_store, load_vector_store, get_retriev
 from core.rag_engine import build_rag_chain, ask_question
 from core.usage_limiter import (
     init_usage_db,
+    is_admin_configured,
     is_valid_admin_token,
     get_usage_summary,
     check_and_record_gemini_rpm,
@@ -258,6 +259,11 @@ def get_usage(request: Request):
 
 @app.post("/api/admin/verify")
 def verify_admin(request: Request, payload: Optional[AdminVerifyRequest] = None):
+    if not is_admin_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="ADMIN_ACCESS_TOKEN is not configured on the backend server.",
+        )
     token = (payload.token if payload and payload.token else None) or request.headers.get("X-Admin-Token")
     valid = is_valid_admin_token(token)
     if not valid:
