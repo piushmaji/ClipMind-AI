@@ -403,6 +403,13 @@ export const HomeStudioPage: React.FC<HomeStudioPageProps> = ({
           </Box>
         </Box>
       </Box>
+
+      {/* Subtle SEO Attribution Footer */}
+      <Box component="footer" sx={{ textAlign: 'center', pt: 2 }}>
+        <Typography variant="caption" color="text.secondary">
+          ClipMind AI — Video to AI Search &amp; Audio to AI Search • Built by <strong>Piush Maji</strong>
+        </Typography>
+      </Box>
     </Box>
   );
 };

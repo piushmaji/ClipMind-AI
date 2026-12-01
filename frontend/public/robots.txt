@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://clipmindai-inky.vercel.app/sitemap.xml
