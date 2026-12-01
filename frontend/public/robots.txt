@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://clipmindai-inky.vercel.app/sitemap.xml
+Sitemap: https://clipmindaibypiush.vercel.app/sitemap.xml
