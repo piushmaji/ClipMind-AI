@@ -1,0 +1,46 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+
+# Generated media & audio chunks
+downloads/
+uploads/
+projects_store.json
+*.wav
+*.mp3
+*.mp4
+*.m4a
+*.webm
+
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/
+
+# Vector database (ChromaDB persistence)
+vector_db/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*.log
