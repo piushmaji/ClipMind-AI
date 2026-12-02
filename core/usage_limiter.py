@@ -25,11 +25,25 @@ def _use_postgres() -> bool:
     return DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql://")
 
 
+def _get_writable_sqlite_path() -> str:
+    for candidate in [USAGE_DB_PATH, "/tmp/usage_limits.db"]:
+        try:
+            parent = os.path.dirname(os.path.abspath(candidate))
+            os.makedirs(parent, exist_ok=True)
+            if os.path.exists(candidate):
+                os.chmod(candidate, 0o664)
+            return candidate
+        except Exception:
+            continue
+    return "/tmp/usage_limits.db"
+
+
 def _get_conn():
     if _use_postgres():
         import psycopg2
         return psycopg2.connect(DATABASE_URL)
-    conn = sqlite3.connect(USAGE_DB_PATH, timeout=30.0, check_same_thread=False)
+    db_path = _get_writable_sqlite_path()
+    conn = sqlite3.connect(db_path, timeout=30.0, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL;")
     return conn
 
