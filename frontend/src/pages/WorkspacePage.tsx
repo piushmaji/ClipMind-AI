@@ -225,12 +225,16 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             ? '0 4px 24px rgba(15, 23, 42, 0.06)'
             : '0 4px 24px rgba(0, 0, 0, 0.35)',
           p: { xs: 2.5, md: 3.5 },
-          minHeight: 580,
+          height: { md: 'calc(100vh - 56px)' },
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
         }}
       >
         {/* Header */}
         <Box
           sx={{
+            flexShrink: 0,
             display: 'flex',
             alignItems: 'flex-start',
             justifyContent: 'space-between',
@@ -357,7 +361,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         ) : project ? (
           <>
             {/* Colorful Summary Style Switcher */}
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 3 }}>
+            <Box sx={{ flexShrink: 0, display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2.5 }}>
               <Chip
                 icon={<Sparkles size={15} color={summaryTab === 'concise' ? '#fff' : '#3b82f6'} />}
                 label="Summary"
@@ -393,100 +397,112 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               />
             </Box>
 
-            {/* Tab Content */}
-            {summaryTab === 'concise' && <FormattedSummary text={project.summary} />}
+            {/* Scrollable Tab Content */}
+            <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', pr: 0.5 }}>
+              {summaryTab === 'concise' && <FormattedSummary text={project.summary} />}
 
-            {summaryTab === 'insights' && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-                <Box
-                  sx={{
-                    p: 2.25,
-                    borderRadius: '16px',
-                    bgcolor: isLight ? '#f5f3ff' : 'rgba(139,92,246,0.1)',
-                  }}
-                >
-                  <Typography variant="subtitle2" fontWeight={700} color="#7c3aed" mb={1}>
-                    Action Items
-                  </Typography>
-                  <FormattedSummary text={project.actionItems || 'No action items found.'} />
-                </Box>
+              {summaryTab === 'insights' && (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+                  <Box
+                    sx={{
+                      p: 2.25,
+                      borderRadius: '16px',
+                      bgcolor: isLight ? '#f5f3ff' : 'rgba(139,92,246,0.1)',
+                    }}
+                  >
+                    <Typography variant="subtitle2" fontWeight={700} color="#7c3aed" mb={1}>
+                      Action Items
+                    </Typography>
+                    <FormattedSummary text={project.actionItems || 'No action items found.'} />
+                  </Box>
 
-                <Box
-                  sx={{
-                    p: 2.25,
-                    borderRadius: '16px',
-                    bgcolor: isLight ? '#ecfdf5' : 'rgba(16,185,129,0.1)',
-                  }}
-                >
-                  <Typography variant="subtitle2" fontWeight={700} color="#059669" mb={1}>
-                    Key Decisions
-                  </Typography>
-                  <FormattedSummary text={project.keyDecisions || 'No key decisions found.'} />
-                </Box>
+                  <Box
+                    sx={{
+                      p: 2.25,
+                      borderRadius: '16px',
+                      bgcolor: isLight ? '#ecfdf5' : 'rgba(16,185,129,0.1)',
+                    }}
+                  >
+                    <Typography variant="subtitle2" fontWeight={700} color="#059669" mb={1}>
+                      Key Decisions
+                    </Typography>
+                    <FormattedSummary text={project.keyDecisions || 'No key decisions found.'} />
+                  </Box>
 
-                <Box
-                  sx={{
-                    p: 2.25,
-                    borderRadius: '16px',
-                    bgcolor: isLight ? '#fff7ed' : 'rgba(249,115,22,0.1)',
-                  }}
-                >
-                  <Typography variant="subtitle2" fontWeight={700} color="#ea580c" mb={1}>
-                    Open Questions
-                  </Typography>
-                  <FormattedSummary text={project.openQuestions || 'No open questions found.'} />
+                  <Box
+                    sx={{
+                      p: 2.25,
+                      borderRadius: '16px',
+                      bgcolor: isLight ? '#fff7ed' : 'rgba(249,115,22,0.1)',
+                    }}
+                  >
+                    <Typography variant="subtitle2" fontWeight={700} color="#ea580c" mb={1}>
+                      Open Questions
+                    </Typography>
+                    <FormattedSummary text={project.openQuestions || 'No open questions found.'} />
+                  </Box>
                 </Box>
-              </Box>
-            )}
+              )}
 
-            {summaryTab === 'transcript' && (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  placeholder="Search transcript..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  InputProps={{
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <Search size={16} />
-                      </InputAdornment>
-                    ),
-                    sx: {
-                      borderRadius: '9999px',
-                      bgcolor: isLight ? '#f1f5f9' : 'rgba(255,255,255,0.06)',
-                      '& fieldset': { border: 'none' },
-                    },
-                  }}
-                />
-                <Box
-                  sx={{
-                    p: 2.25,
-                    borderRadius: '16px',
-                    bgcolor: isLight ? '#f8fafc' : 'rgba(255,255,255,0.03)',
-                    maxHeight: 440,
-                    overflowY: 'auto',
-                  }}
-                >
-                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>
-                    {filteredTranscript}
-                  </Typography>
+              {summaryTab === 'transcript' && (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    placeholder="Search transcript..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <Search size={16} />
+                        </InputAdornment>
+                      ),
+                      sx: {
+                        borderRadius: '9999px',
+                        bgcolor: isLight ? '#f1f5f9' : 'rgba(255,255,255,0.06)',
+                        '& fieldset': { border: 'none' },
+                      },
+                    }}
+                  />
+                  <Box
+                    sx={{
+                      p: 2.25,
+                      borderRadius: '16px',
+                      bgcolor: isLight ? '#f8fafc' : 'rgba(255,255,255,0.03)',
+                    }}
+                  >
+                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.8 }}>
+                      {filteredTranscript}
+                    </Typography>
+                  </Box>
                 </Box>
-              </Box>
-            )}
+              )}
+            </Box>
           </>
         ) : null}
       </Box>
 
       {/* RIGHT COLUMN: Playable Video Player + Video AI Assistant Chatbot */}
-      <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-        <VideoPlayer
-          source={displaySource}
-          sourceType={displaySourceType}
-          title={displayTitle}
-          localObjectUrl={localObjectUrl}
-        />
+      <Box
+        sx={{
+          minWidth: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2.5,
+          position: { md: 'sticky' },
+          top: { md: 24 },
+          height: { md: 'calc(100vh - 56px)' },
+        }}
+      >
+        <Box sx={{ flexShrink: 0 }}>
+          <VideoPlayer
+            source={displaySource}
+            sourceType={displaySourceType}
+            title={displayTitle}
+            localObjectUrl={localObjectUrl}
+          />
+        </Box>
 
         <VideoChatbot
           project={project}

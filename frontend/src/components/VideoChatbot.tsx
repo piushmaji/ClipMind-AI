@@ -95,6 +95,8 @@ export const VideoChatbot: React.FC<VideoChatbotProps> = ({
     <Box
       sx={{
         flex: 1,
+        minHeight: { xs: 420, md: 0 },
+        maxHeight: { xs: 500, md: '100%' },
         display: 'flex',
         flexDirection: 'column',
         borderRadius: '20px',
@@ -103,7 +105,6 @@ export const VideoChatbot: React.FC<VideoChatbotProps> = ({
           ? '0 4px 24px rgba(15, 23, 42, 0.06)'
           : '0 4px 24px rgba(0, 0, 0, 0.35)',
         overflow: 'hidden',
-        minHeight: 360,
       }}
     >
       {/* Header */}
@@ -150,6 +151,7 @@ export const VideoChatbot: React.FC<VideoChatbotProps> = ({
         ref={scrollRef}
         sx={{
           flex: 1,
+          minHeight: 0,
           overflowY: 'auto',
           p: 2.25,
           display: 'flex',
